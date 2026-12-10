@@ -75,3 +75,9 @@ Configure your AI assistant to run `dkl mcp` over stdio to grant access to:
 - `list_project_keys` (schema + Keychain status, never values)
 - `scan_for_leaks`
 - `run_with_secrets` (in-memory injection + redacted output)
+
+---
+
+## Roadmap
+
+See [docs/ROADMAP.md](docs/ROADMAP.md) for upcoming milestones (canonical flavors & parity matrix, native Flutter Desktop / zero-browser-exposure mode, Windows `.exe` Inno Setup installer, `--dart-define` bridge, and encrypted backups).
