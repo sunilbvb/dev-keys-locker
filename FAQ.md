@@ -11,6 +11,8 @@ A developer guide explaining how **Dev Keys Locker (`dkl`)** stores, protects, a
 4. [Consuming Secrets in Projects & Flutter Apps](#4-consuming-secrets-in-projects--flutter-apps)
 5. [MCP Server (`dkl mcp`) Security](#5-mcp-server-dkl-mcp-security)
 6. [Web UI Security, Flavors & Windows Packaging](#6-web-ui-security-flavors--windows-packaging)
+7. [Team Onboarding, Cloning & Shared Keys](#7-team-onboarding-cloning--shared-keys)
+8. [CI/CD, Limits & Troubleshooting](#8-cicd-limits--troubleshooting)
 
 ---
 
@@ -152,3 +154,58 @@ Currently `devkeys.yaml` stores an `environments` list (defaulting to `dev`, `st
 
 ### Can Windows users install `dkl` via an `.exe` installer without Flutter/Dart installed?
 Currently [scripts/install.ps1](scripts/install.ps1) builds `dkl.exe` and the Web UI from source (requiring Flutter and Dart). **[docs/ROADMAP.md](docs/ROADMAP.md) (Milestone 3)** tracks publishing a standalone **`DevKeysLocker-Setup-x64.exe`** Inno Setup installer via GitHub Releases so Windows developers can install `dkl.exe` + the Web bundle with zero SDK prerequisites.
+
+---
+
+## 7. Team Onboarding, Cloning & Shared Keys
+
+### How does a new teammate set up a repository that already uses `dkl`?
+1. Clone the repository (which includes `devkeys.yaml` and `.env.schema`, never `.env`).
+2. Run `dkl list` inside the project to see every key marked `[MISSING (required)]` or `[unset]`.
+3. Add each secret value locally via `dkl set <KEY>` or `dkl ui` (selecting the project and environment).
+4. Launch the app via `dkl run -- <command>`—`dkl` verifies all `@required` keys are present before starting.
+
+### How can I share keys across microservices or monorepo apps without duplicating them?
+Use a `locker://<other-project>/<env>/<KEY>` reference inside `.env.schema`:
+
+```dotenv
+# @required @sensitive @type=url
+REDIS_URL=locker://shared-infra/dev/REDIS_URL
+```
+
+When you run `dkl run`, `RuntimeEnvResolver` automatically resolves external `locker://` references from the OS Keychain unless overridden in the current project's own environment.
+
+### How do I copy keys from `dev` to `staging` or `prod` without re-typing everything?
+In the Flutter Web UI (`dkl ui`), click **Clone Env**, choose the target environment, and optionally toggle **Overwrite existing keys**. By default (`overwrite: false`), existing keys in the target environment are preserved and only missing keys are copied.
+
+### What happens if I update a secret with `dkl set` without re-entering `--description` or `--type`?
+`dkl set` preserves existing metadata (`@required`, `@type=...`, description) already in `.env.schema`, updating only the secret value in your OS Keychain.
+
+### What happens when I unregister a project from the Web UI?
+Unregistering removes the project entry from `~/.dev-keys-locker/registry.json` only. Existing secrets in your OS Keychain remain untouched until deleted individually (`dkl delete <KEY>` or the delete icon in the Web UI).
+
+---
+
+## 8. CI/CD, Limits & Troubleshooting
+
+### Should I use `dkl` in GitHub Actions or CI/CD pipelines?
+`dkl` is built for **local developer workstations** using your OS's native Keychain / Credential Manager. In CI/CD pipelines:
+- Keep injecting deployment credentials via your CI provider's native secrets (e.g., GitHub Actions Secrets).
+- Run `dkl scan` in CI so builds fail immediately if someone accidentally commits a plaintext `.env` file, API key, private key header, or database URI with an embedded password.
+
+### Can I store multiline secrets (like RSA private keys or JSON credentials), and are there size limits?
+Yes—both backends support arbitrary UTF-8 and multiline strings:
+- **macOS (`MacOsKeychainStore`)** writes via `/usr/bin/security -i` hex (`-X`) mode, keeping values out of process `argv`.
+- **Windows (`WindowsCredManStore`)** stores raw UTF-8 bytes via Win32 `CredWriteW`. Because Windows Credential Manager enforces a **~2,560-byte limit per credential**, `dkl` stores **one credential per key** (`dev-keys-locker/<project>/<env>/<KEY>`) rather than bundling all keys into a single entry.
+
+### Why did `dkl run` fail with `Missing required key(s)`?
+`.env.schema` marks one or more keys with `@required`, and those keys are not yet stored in your OS Keychain for the selected project/environment. Set them with `dkl set <KEY>` or `dkl ui`, or bypass once with `dkl run --skip-schema-check -- <cmd>`.
+
+### Why did `dkl run --env prod` or Web UI `prod` reveal prompt for Touch ID / Windows Hello (or fail)?
+When `require_auth_for_prod: true` is set in `devkeys.yaml` (or `--require-auth` is passed to `dkl run`), `dkl` triggers native OS user verification (Touch ID / macOS password or Windows Hello) before releasing `prod` secrets. Canceling the prompt or running in a headless session without approval aborts the operation.
+
+### Why does `dkl ui` show a plain API status page instead of the Flutter dashboard?
+`dkl ui` couldn't find the compiled Flutter Web bundle (`index.html`). Run `./scripts/install.sh` (macOS) or `.\scripts\install.ps1` (Windows) to build and copy the bundle into `~/.dev-keys-locker/web`, or pass `--web-dir path/to/apps/dkl_web/build/web`.
+
+### How do I ignore intentional test fixtures when running `dkl scan`?
+Add `dkl-ignore` (for example `// dkl-ignore` or `# dkl-ignore`) on that line in your test file, and `SecretScanner` will skip it while continuing to scan the rest of your repository.
