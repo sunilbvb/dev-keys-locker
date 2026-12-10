@@ -1,3 +1,7 @@
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+
 import 'models.dart';
 
 /// Parses and formats `.env`, `.env.example`, and `.env.schema` files.
@@ -214,6 +218,59 @@ class EnvParser {
       buf.writeln('$key="$escaped"');
     }
     return buf.toString();
+  }
+
+  /// Upserts [entry] into `<directory>/<schemaFileName>` (and updates `.env.example`
+  /// if it already exists in [directory]), sorting keys alphabetically.
+  static Future<void> upsertSchemaFile({
+    required String directory,
+    required String project,
+    required String environment,
+    required SchemaEntry entry,
+    String schemaFileName = '.env.schema',
+    bool preserveExistingMetadata = false,
+  }) async {
+    final dir = Directory(directory);
+    if (!await dir.exists()) return;
+
+    final schemaFile = File(p.join(directory, schemaFileName));
+    final existing = await schemaFile.exists()
+        ? parseSchema(await schemaFile.readAsString())
+        : <SchemaEntry>[];
+
+    final byKey = <String, SchemaEntry>{
+      for (final s in existing) s.key: s,
+    };
+
+    final prev = byKey[entry.key];
+    if (preserveExistingMetadata && prev != null) {
+      byKey[entry.key] = SchemaEntry(
+        key: entry.key,
+        type: entry.type != 'string' ? entry.type : prev.type,
+        required: entry.required || prev.required,
+        sensitive: entry.sensitive,
+        description:
+            entry.description.isNotEmpty ? entry.description : prev.description,
+        defaultValue: entry.defaultValue ?? prev.defaultValue,
+        referenceUri: entry.referenceUri ?? prev.referenceUri,
+      );
+    } else {
+      byKey[entry.key] = entry;
+    }
+
+    final sorted = byKey.values.toList()..sort((a, b) => a.key.compareTo(b.key));
+    await schemaFile.writeAsString(
+      formatSchema(
+        project: project,
+        environment: environment,
+        entries: sorted,
+      ),
+    );
+
+    final exampleFile = File(p.join(directory, '.env.example'));
+    if (await exampleFile.exists()) {
+      await exampleFile.writeAsString(formatEnvExample(sorted));
+    }
   }
 
   static int _findClosingQuote(String text, String quote) {

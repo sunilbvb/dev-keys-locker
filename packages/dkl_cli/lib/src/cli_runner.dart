@@ -60,6 +60,7 @@ class DklCliRunner {
       ..addCommand(_GetCommand(this))
       ..addCommand(_DeleteCommand(this))
       ..addCommand(_ListCommand(this))
+      ..addCommand(_ProjectsCommand(this))
       ..addCommand(_ImportCommand(this))
       ..addCommand(_RunCommand(this))
       ..addCommand(_ScanCommand(this))
@@ -255,7 +256,11 @@ class _SetCommand extends Command<int> {
   _SetCommand(this.cli) {
     argParser
       ..addOption('project', abbr: 'p', help: 'Project name')
-      ..addOption('env', abbr: 'e', help: 'Environment name');
+      ..addOption('env', abbr: 'e', help: 'Environment name')
+      ..addOption('description', abbr: 'd', help: 'Schema description (AI-safe)')
+      ..addOption('type', defaultsTo: 'string', help: 'Schema type (string, api_key, url, port, pem)')
+      ..addFlag('required', defaultsTo: false, help: 'Mark key as @required in .env.schema')
+      ..addFlag('schema', defaultsTo: true, help: 'Sync key metadata into .env.schema when inside a project');
   }
 
   final DklCliRunner cli;
@@ -264,7 +269,8 @@ class _SetCommand extends Command<int> {
   String get name => 'set';
 
   @override
-  String get description => 'Store a secret key/value in the native OS Keychain.';
+  String get description =>
+      'Store a secret key/value in the native OS Keychain and sync .env.schema.';
 
   @override
   Future<int> run() async {
@@ -273,6 +279,9 @@ class _SetCommand extends Command<int> {
       throw UsageException('Provide a KEY name: dkl set STRIPE_KEY', usage);
     }
     final key = rest[0].trim();
+    if (!RegExp(r'^[A-Za-z_][A-Za-z0-9_]*$').hasMatch(key)) {
+      throw UsageException('Invalid key "$key". Use letters, digits, and underscores.', usage);
+    }
     final ctx = await cli._resolveContext(argResults);
 
     String value;
@@ -295,6 +304,32 @@ class _SetCommand extends Command<int> {
     cli._out.writeln(
       'Stored ${ref.toUri()} in ${cli._store.backendName}.',
     );
+
+    final shouldSyncSchema = argResults?['schema'] as bool? ?? true;
+    final targetDir = ctx.rootDir ??
+        (File(p.join(cli._workingDir, '.env.schema')).existsSync()
+            ? cli._workingDir
+            : null);
+
+    if (shouldSyncSchema && targetDir != null) {
+      await EnvParser.upsertSchemaFile(
+        directory: targetDir,
+        project: ctx.project,
+        environment: ctx.environment,
+        schemaFileName: ctx.config?.schemaFile ?? '.env.schema',
+        preserveExistingMetadata: true,
+        entry: SchemaEntry(
+          key: key,
+          type: (argResults?['type'] as String?) ?? 'string',
+          required: argResults?['required'] as bool? ?? false,
+          sensitive: true,
+          description: (argResults?['description'] as String?)?.trim() ?? '',
+          referenceUri: ref.toUri(),
+        ),
+      );
+      cli._out.writeln('Synced $key to ${ctx.config?.schemaFile ?? '.env.schema'} (keys only, no secret value).');
+    }
+
     return 0;
   }
 }
@@ -379,7 +414,13 @@ class _ListCommand extends Command<int> {
   _ListCommand(this.cli) {
     argParser
       ..addOption('project', abbr: 'p', help: 'Project name')
-      ..addOption('env', abbr: 'e', help: 'Environment name');
+      ..addOption('env', abbr: 'e', help: 'Environment name')
+      ..addFlag(
+        'all',
+        abbr: 'a',
+        defaultsTo: false,
+        help: 'List keys across all projects and environments in the OS Keychain',
+      );
   }
 
   final DklCliRunner cli;
@@ -393,20 +434,118 @@ class _ListCommand extends Command<int> {
 
   @override
   Future<int> run() async {
+    if (argResults?['all'] == true) {
+      final allItems = await cli._store.listSecrets();
+      cli._out.writeln('Vault: ${cli._store.backendName} (all projects)');
+      if (allItems.isEmpty) {
+        cli._out.writeln('  (no secrets stored)');
+        return 0;
+      }
+
+      final grouped = <String, List<SecretMetadata>>{};
+      for (final item in allItems) {
+        grouped.putIfAbsent('${item.project}/${item.environment}', () => []).add(item);
+      }
+      final buckets = grouped.keys.toList()..sort();
+      for (final bucket in buckets) {
+        cli._out.writeln('  [$bucket]');
+        final entries = grouped[bucket]!..sort((a, b) => a.key.compareTo(b.key));
+        for (final item in entries) {
+          cli._out.writeln('    - ${item.key}  (${item.uri})');
+        }
+      }
+      return 0;
+    }
+
     final ctx = await cli._resolveContext(argResults);
     final items = await cli._store.listSecrets(
       project: ctx.project,
       environment: ctx.environment,
     );
+    final storedKeys = {for (final i in items) i.key: i};
+
+    final schemaFile = ctx.rootDir != null
+        ? File(p.join(ctx.rootDir!, ctx.config?.schemaFile ?? '.env.schema'))
+        : null;
+    final schema = (schemaFile != null && await schemaFile.exists())
+        ? EnvParser.parseSchema(await schemaFile.readAsString())
+        : <SchemaEntry>[];
+
     cli._out.writeln(
       'Project: ${ctx.project} | Env: ${ctx.environment} | Vault: ${cli._store.backendName}',
     );
-    if (items.isEmpty) {
+    if (items.isEmpty && schema.isEmpty) {
       cli._out.writeln('  (no secrets stored)');
       return 0;
     }
+
+    final seen = <String>{};
+    for (final entry in schema) {
+      seen.add(entry.key);
+      final isSet = storedKeys.containsKey(entry.key);
+      final status = isSet
+          ? 'SET'
+          : (entry.required ? 'MISSING (required)' : 'unset');
+      cli._out.writeln(
+        '  - ${entry.key} [$status]  (${entry.referenceUri ?? 'locker://${ctx.project}/${ctx.environment}/${entry.key}'})',
+      );
+    }
     for (final item in items) {
-      cli._out.writeln('  - ${item.key}  (${item.uri})');
+      if (seen.contains(item.key)) continue;
+      cli._out.writeln('  - ${item.key} [SET]  (${item.uri})');
+    }
+    return 0;
+  }
+}
+
+class _ProjectsCommand extends Command<int> {
+  _ProjectsCommand(this.cli);
+
+  final DklCliRunner cli;
+
+  @override
+  String get name => 'projects';
+
+  @override
+  String get description =>
+      'List all projects registered in Dev Keys Locker or present in the OS Keychain.';
+
+  @override
+  Future<int> run() async {
+    final registered = await cli._registry.listProjects();
+    final byName = <String, RegisteredProject>{
+      for (final p in registered) p.name: p,
+    };
+
+    final vaultItems = await cli._store.listSecrets();
+    for (final item in vaultItems) {
+      if (!byName.containsKey(item.project)) {
+        byName[item.project] = RegisteredProject(
+          name: item.project,
+          path: '',
+          environments: [item.environment],
+          defaultEnvironment: item.environment,
+        );
+      } else {
+        final existing = byName[item.project]!;
+        if (!existing.environments.contains(item.environment)) {
+          byName[item.project] = existing.copyWith(
+            environments: [...existing.environments, item.environment],
+          );
+        }
+      }
+    }
+
+    if (byName.isEmpty) {
+      cli._out.writeln('No projects registered or stored in ${cli._store.backendName}.');
+      return 0;
+    }
+
+    final names = byName.keys.toList()..sort();
+    for (final name in names) {
+      final proj = byName[name]!;
+      final loc = proj.path.isNotEmpty ? proj.path : '(vault-only)';
+      cli._out.writeln('  - ${proj.name} [${proj.environments.join(', ')}] — $loc');
     }
     return 0;
   }

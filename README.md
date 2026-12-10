@@ -21,7 +21,7 @@ AI coding assistants (Antigravity, Cursor, Claude Code, Copilot, Windsurf) read 
   - `WindowsCredManStore`: Pure `dart:ffi` via `package:win32` (`CredWrite`, `CredRead`, `CredEnumerateW`, `CredDelete`).
   - `BiometricGate`: Optional Touch ID (`LocalAuthentication`) and Windows Hello (`UserConsentVerifier`) gating for `prod`.
 - **`packages/dkl_server`**: Loopback `shelf` HTTP server (`127.0.0.1` only) with per-session 256-bit Bearer token auth (constant-time check), exact-port `Origin`/`Host` validation, `no-store` headers, environment cloning, and static hosting for the Flutter Web UI.
-- **`packages/dkl_cli`**: `dkl` CLI (`init`, `set`, `get`, `delete`, `list`, `import`, `run`, `scan`, `doctor`, `ui`, `mcp`).
+- **`packages/dkl_cli`**: `dkl` CLI (`init`, `set`, `get`, `delete`, `list [--all]`, `projects`, `import`, `run`, `scan`, `doctor`, `ui`, `mcp`).
 - **`apps/dkl_web`**: Responsive Flutter Web dashboard for managing real-time projects (register/unregister), environments (`dev`/`staging`/`prod`, clone env), masked/revealable keys, drag-and-drop `.env` imports, `.env.schema` previews, and leak scans.
 
 ---
@@ -69,6 +69,11 @@ dkl run --env prod --require-auth -- ./deploy.sh
 
 # Check repo for accidental secret leaks:
 dkl scan
+
+# List keys in the current project or across the entire workspace/Keychain:
+dkl list
+dkl list --all
+dkl projects
 
 # Verify OS Keychain, Web UI bundle, project safety files & print MCP config:
 dkl doctor

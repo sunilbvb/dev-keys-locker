@@ -45,7 +45,7 @@ dkl run --project dev-git --env prod -- <command>
 ### What happens if neither `.env` nor `.env.schema` exists in a project directory?
 `dkl` still works without either file:
 - **Fallback context:** If `devkeys.yaml` is also absent, `dkl` defaults `project` to the **current folder name** and `environment` to **`dev`** (overridable with `--project` / `--env`).
-- **Storing keys:** `dkl set KEY` and `dkl ui` save directly into your OS Keychain. (When saving from the Web UI on a project with a local path, `.env.schema` is also created/updated automatically.)
+- **Storing keys:** `dkl set KEY` and `dkl ui` save directly into your OS Keychain—and both automatically sync the key name (never the secret value) into `.env.schema` when inside an initialized project.
 - **Running commands:** `dkl run -- <cmd>` fetches whatever keys exist in your OS Keychain for `(project, env)` and injects them into memory. Without `.env.schema`, `@required` pre-flight validation and `@public` defaults are simply skipped.
 - **Recommended setup:** Run `dkl init` once inside a project to scaffold `devkeys.yaml`, `.env.schema`, `.aiignore`, `.cursor/rules/secrets.mdc`, and `AGENTS.md`.
 
@@ -67,6 +67,10 @@ You can inspect stored secrets in three ways:
 
    # List key names for a project/environment (never prints values)
    dkl list --project my-app --env dev
+
+   # List all projects and keys across your entire workspace/Keychain
+   dkl list --all
+   dkl projects
 
    # Print a single secret value
    dkl get --project my-app --env dev API_KEY

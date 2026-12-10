@@ -72,21 +72,66 @@ void main() {
     );
   });
 
-  test('set, get, list, delete workflow', () async {
+  test('set, get, list, list --all, projects, delete workflow syncs .env.schema', () async {
     await cli.run(['init', '--name', 'acme-api']);
 
-    expect(await cli.run(['set', 'STRIPE_KEY', 'sk_test_abc123']), 0); // dkl-ignore
+    expect(
+      await cli.run([
+        'set',
+        '--required',
+        '--type',
+        'api_key',
+        '--description',
+        'Stripe billing key',
+        'STRIPE_KEY',
+        'sk_test_abc123', // dkl-ignore
+      ]),
+      0,
+    );
+
+    // Updating the value without repeating metadata preserves existing schema metadata.
+    expect(await cli.run(['set', 'STRIPE_KEY', 'sk_test_xyz789']), 0); // dkl-ignore
+    final schemaText =
+        await File(p.join(tempDir.path, '.env.schema')).readAsString();
+    expect(schemaText, contains('@required @sensitive @type=api_key'));
+    expect(schemaText, contains('Stripe billing key'));
+    expect(schemaText, contains('locker://acme-api/dev/STRIPE_KEY'));
+    expect(schemaText, isNot(contains('sk_test_xyz789'))); // dkl-ignore
+
     out.clear();
     expect(await cli.run(['get', 'STRIPE_KEY']), 0);
-    expect(out.toString().trim(), 'sk_test_abc123'); // dkl-ignore
+    expect(out.toString().trim(), 'sk_test_xyz789'); // dkl-ignore
 
     out.clear();
     expect(await cli.run(['list']), 0);
-    expect(out.toString(), contains('STRIPE_KEY'));
-    expect(out.toString(), isNot(contains('sk_test_abc123'))); // dkl-ignore
+    expect(out.toString(), contains('STRIPE_KEY [SET]'));
+    expect(out.toString(), isNot(contains('sk_test_xyz789'))); // dkl-ignore
+
+    // Add a second project directly in the vault and verify workspace-level listing.
+    await keyStore.setSecret(
+      const SecretRef(project: 'other-svc', environment: 'prod', key: 'JWT_KEY'),
+      'jwt_val_123',
+    );
+
+    out.clear();
+    expect(await cli.run(['list', '--all']), 0);
+    expect(out.toString(), contains('[acme-api/dev]'));
+    expect(out.toString(), contains('[other-svc/prod]'));
+    expect(out.toString(), contains('JWT_KEY'));
+    expect(out.toString(), isNot(contains('jwt_val_123')));
+
+    out.clear();
+    expect(await cli.run(['projects']), 0);
+    expect(out.toString(), contains('acme-api'));
+    expect(out.toString(), contains('other-svc'));
 
     expect(await cli.run(['delete', 'STRIPE_KEY']), 0);
     expect(await cli.run(['get', 'STRIPE_KEY']), 1);
+
+    // List now surfaces the required key as MISSING from Keychain.
+    out.clear();
+    expect(await cli.run(['list']), 0);
+    expect(out.toString(), contains('STRIPE_KEY [MISSING (required)]'));
   });
 
   test('import --shred moves .env into keystore and creates AI-safe .env.schema', () async {

@@ -559,26 +559,11 @@ class LockerServer {
   }) async {
     final registered = await registry.findByName(project);
     if (registered == null || registered.path.isEmpty) return;
-    final dir = Directory(registered.path);
-    if (!await dir.exists()) return;
-
-    final schemaFile = File(p.join(registered.path, '.env.schema'));
-    final existing = await schemaFile.exists()
-        ? EnvParser.parseSchema(await schemaFile.readAsString())
-        : <SchemaEntry>[];
-
-    final byKey = <String, SchemaEntry>{
-      for (final s in existing) s.key: s,
-    };
-    byKey[entry.key] = entry;
-    final sorted = byKey.values.toList()..sort((a, b) => a.key.compareTo(b.key));
-
-    await schemaFile.writeAsString(
-      EnvParser.formatSchema(
-        project: project,
-        environment: environment,
-        entries: sorted,
-      ),
+    await EnvParser.upsertSchemaFile(
+      directory: registered.path,
+      project: project,
+      environment: environment,
+      entry: entry,
     );
   }
 
