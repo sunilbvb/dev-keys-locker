@@ -15,13 +15,14 @@ AI coding assistants (Antigravity, Cursor, Claude Code, Copilot, Windsurf) read 
 
 ## Architecture
 
-- **`packages/dkl_core`**: Models (`SecretRef`, `SecretMetadata`, `SchemaEntry`, `ProjectConfig`), `.env` & `.env.schema` parser/formatter, `SecretRedactor` (stream-safe byte redaction), and `SecretScanner`.
+- **`packages/dkl_core`**: Models (`SecretRef`, `SecretMetadata`, `SchemaEntry`, `ProjectConfig`), `.env` & `.env.schema` parser/formatter, `SecretRedactor` (literal, Base64, and URL-encoded stream scrubbing), and `SecretScanner`.
 - **`packages/dkl_keystore`**: Cross-platform OS vault abstraction:
   - `MacOsKeychainStore`: `/usr/bin/security -i` (stdin hex mode — zero secrets in process argv) + `dump-keychain` enumeration.
-  - `WindowsCredManStore`: Pure `dart:ffi` via `package:win32` (`CredWrite`, `CredRead`, `CredEnumerate`, `CredDelete`).
-- **`packages/dkl_server`**: Loopback `shelf` HTTP server (`127.0.0.1` only) with per-session 256-bit Bearer token auth, `Origin`/`Host` validation, `no-store` headers, and static hosting for the Flutter Web UI.
-- **`packages/dkl_cli`**: `dkl` CLI (`init`, `set`, `get`, `delete`, `list`, `import`, `run`, `scan`, `ui`, `mcp`).
-- **`apps/dkl_web`**: Flutter Web dashboard for managing real-time projects, environments (`dev`/`staging`/`prod`), keys, `.env` imports, `.env.schema` previews, and leak scans.
+  - `WindowsCredManStore`: Pure `dart:ffi` via `package:win32` (`CredWrite`, `CredRead`, `CredEnumerateW`, `CredDelete`).
+  - `BiometricGate`: Optional Touch ID (`LocalAuthentication`) and Windows Hello (`UserConsentVerifier`) gating for `prod`.
+- **`packages/dkl_server`**: Loopback `shelf` HTTP server (`127.0.0.1` only) with per-session 256-bit Bearer token auth (constant-time check), exact-port `Origin`/`Host` validation, `no-store` headers, environment cloning, and static hosting for the Flutter Web UI.
+- **`packages/dkl_cli`**: `dkl` CLI (`init`, `set`, `get`, `delete`, `list`, `import`, `run`, `scan`, `doctor`, `ui`, `mcp`).
+- **`apps/dkl_web`**: Responsive Flutter Web dashboard for managing real-time projects (register/unregister), environments (`dev`/`staging`/`prod`, clone env), masked/revealable keys, drag-and-drop `.env` imports, `.env.schema` previews, and leak scans.
 
 ---
 
@@ -68,13 +69,37 @@ dkl run --env prod --require-auth -- ./deploy.sh
 
 # Check repo for accidental secret leaks:
 dkl scan
+
+# Verify OS Keychain, Web UI bundle, project safety files & print MCP config:
+dkl doctor
 ```
 
-### 4. Optional AI-Safe MCP Server
+### 4. How `.env`, `.env.schema` & Consuming Apps Work
+- **With an existing `.env`:** Run `dkl import .env --shred` to move all values into your OS Keychain, generate AI-safe `.env.schema` + `.env.example`, and delete the plaintext `.env` file.
+- **Without `.env` or `.env.schema`:** `dkl` still works—keys stored via `dkl set` or `dkl ui` live in your OS Keychain under the project name (defaulting to the current directory name and `dev` environment), and `dkl run` injects them without requiring `.env.schema`.
+- **Backend / Server apps (`Node`, `Python`, `Go`, `Dart`):** Launch via `dkl run --env dev -- <cmd>` to inject secrets directly into child-process memory with zero files written to disk.
+- **Flutter client apps (`--dart-define-from-file`):** Pass Keychain values via an ephemeral file that shreds on exit:
+  ```bash
+  dkl run --env dev --temp-env --temp-env-path .env.dkl -- \
+    flutter run --dart-define-from-file=.env.dkl
+  ```
+  *(Note: on a hard `SIGKILL` crash or file lock, delete any leftover `.env.dkl`; `dkl scan` detects uncleaned `.env.*` files.)*
+
+### 5. Optional AI-Safe MCP Server
 Configure your AI assistant to run `dkl mcp` over stdio to grant access to:
 - `list_project_keys` (schema + Keychain status, never values)
 - `scan_for_leaks`
 - `run_with_secrets` (in-memory injection + redacted output; restricted by default to `allowed_mcp_commands` in `devkeys.yaml`)
+
+Example `devkeys.yaml` allowlist:
+```yaml
+name: my-saas-api
+default_environment: dev
+require_auth_for_prod: true
+allowed_mcp_commands:
+  test: dart test
+  analyze: dart analyze
+```
 
 Modes:
 - `dkl mcp` — strict allowlist mode (only executes named commands configured under `allowed_mcp_commands` in `devkeys.yaml`)

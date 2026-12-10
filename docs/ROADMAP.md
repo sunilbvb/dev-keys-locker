@@ -9,7 +9,7 @@ This document tracks the planned improvements after the `v0.1.0` baseline so eac
 - **Core & AI-Safety (`dkl_core`):** `SecretRef` (`locker://project/env/KEY`), `.env` & `.env.schema` parser/formatter, `ProjectConfig` (`devkeys.yaml`), `ProjectRegistry`, `SecretRedactor` (literal + Base64 + URL-encoded stream scrubbing), `SecretScanner`.
 - **Native OS Keystores (`dkl_keystore`):** `MacOsKeychainStore` (`/usr/bin/security -i` hex stdin + `dump-keychain`), `WindowsCredManStore` (`win32` FFI `CredWrite`/`CredRead`/`CredEnumerateW`/`CredDelete`), `BiometricGate` (Touch ID / Windows Hello).
 - **Localhost Bridge (`dkl_server`):** Loopback-only `shelf` server with 256-bit Bearer token, exact-port `Origin`/`Host` checks, `no-store` headers, and static Flutter Web hosting.
-- **CLI & MCP (`dkl_cli`):** `init`, `set`, `get`, `delete`, `list`, `import [--shred]`, `run` (in-memory injection, `--temp-env`, `@required` pre-flight check, cross-project `locker://` resolution), `scan`, `doctor`, `ui`, `mcp`.
+- **CLI & MCP (`dkl_cli`):** `init`, `set`, `get`, `delete`, `list`, `import [--shred]`, `run` (in-memory injection, `--temp-env`, `@required` pre-flight check, cross-project `locker://` resolution), `scan`, `doctor`, `ui`, `mcp` (default `allowed_mcp_commands` allowlist, `--read-only` metadata mode, `--allow-arbitrary` opt-in).
 - **Web Dashboard (`dkl_web`):** Material 3 responsive dashboard with project register/unregister, environment cloning, masked/revealable secrets, drag-and-drop `.env` import, `.env.schema` preview, and leak scan.
 
 ---
@@ -72,3 +72,5 @@ This document tracks the planned improvements after the `v0.1.0` baseline so eac
   - Surface key-age / rotation reminders in `dkl doctor` and the UI (e.g., `prod` keys older than 90 days).
 - [ ] **4.4 Native macOS `Security.framework` FFI Enumeration**
   - Replace `security dump-keychain` in `MacOsKeychainStore.listSecrets` with direct `SecItemCopyMatching` FFI calls for instant listing on Macs with large keychains.
+- [ ] **4.5 `--temp-env` Hardening & `.gitignore` Automation**
+  - Zero-overwrite ephemeral `--temp-env` files before deletion, trap `SIGTERM` in addition to `SIGINT`, clean stale temp files on startup, and ensure `dkl init` appends `.env` / `.env.*` to `.gitignore`.
