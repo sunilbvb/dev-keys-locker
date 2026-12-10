@@ -18,6 +18,8 @@ class DklMcpServer {
     required this.keyStore,
     required this.registry,
     BiometricGate? biometricGate,
+    this.readOnly = false,
+    this.allowArbitraryCommands = false,
     Stream<List<int>>? input,
     IOSink? output,
   })  : biometricGate = biometricGate ?? const AllowAllBiometricGate(),
@@ -27,6 +29,8 @@ class DklMcpServer {
   final KeyStore keyStore;
   final ProjectRegistry registry;
   final BiometricGate biometricGate;
+  final bool readOnly;
+  final bool allowArbitraryCommands;
   final Stream<List<int>> _input;
   final IOSink _output;
 
@@ -128,24 +132,36 @@ class DklMcpServer {
                 'required': ['directory'],
               },
             },
-            {
-              'name': 'run_with_secrets',
-              'description':
-                  'Runs a command in a project directory with OS Keychain secrets injected in memory and stdout/stderr redacted.',
-              'inputSchema': {
-                'type': 'object',
-                'properties': {
-                  'project': {'type': 'string'},
-                  'environment': {'type': 'string', 'default': 'dev'},
-                  'executable': {'type': 'string'},
-                  'args': {
-                    'type': 'array',
-                    'items': {'type': 'string'},
+            if (!readOnly)
+              {
+                'name': 'run_with_secrets',
+                'description': allowArbitraryCommands
+                    ? 'Runs a command in a project directory with OS Keychain secrets injected in memory and stdout/stderr redacted.'
+                    : 'Runs a pre-approved command from devkeys.yaml (allowed_mcp_commands) with OS Keychain secrets injected in memory and stdout/stderr redacted.',
+                'inputSchema': {
+                  'type': 'object',
+                  'properties': {
+                    'project': {'type': 'string'},
+                    'environment': {'type': 'string', 'default': 'dev'},
+                    'command_name': {
+                      'type': 'string',
+                      'description':
+                          'Named command key defined under allowed_mcp_commands in devkeys.yaml',
+                    },
+                    if (allowArbitraryCommands) ...{
+                      'executable': {'type': 'string'},
+                      'args': {
+                        'type': 'array',
+                        'items': {'type': 'string'},
+                      },
+                    },
                   },
+                  'required': [
+                    'project',
+                    if (!allowArbitraryCommands) 'command_name',
+                  ],
                 },
-                'required': ['project', 'executable'],
               },
-            },
           ],
         };
       case 'tools/call':
@@ -168,8 +184,11 @@ class DklMcpServer {
           environment: env,
         );
         final reg = await registry.findByName(project);
+        final discovered = (reg != null && reg.path.isNotEmpty)
+            ? await ProjectConfig.discover(reg.path)
+            : null;
         final schemaFile = reg != null && reg.path.isNotEmpty
-            ? File(p.join(reg.path, '.env.schema'))
+            ? File(p.join(reg.path, discovered?.config.schemaFile ?? '.env.schema'))
             : null;
         final schema = (schemaFile != null && await schemaFile.exists())
             ? EnvParser.parseSchema(await schemaFile.readAsString())
@@ -198,6 +217,9 @@ class DklMcpServer {
             'project': project,
             'environment': env,
             'backend': keyStore.backendName,
+            'readOnly': readOnly,
+            'allowedMcpCommands':
+                discovered?.config.allowedMcpCommands.keys.toList() ?? const [],
             'keys': combined,
           }),
         );
@@ -214,10 +236,20 @@ class DklMcpServer {
         );
 
       case 'run_with_secrets':
+        if (readOnly) {
+          return _textResult(
+            jsonEncode({
+              'error': 'run_with_secrets is disabled in --read-only MCP mode.',
+            }),
+            isError: true,
+          );
+        }
+
         final project = args['project'] as String;
         final envName = args['environment'] as String? ?? 'dev';
-        final executable = args['executable'] as String;
-        final cmdArgs = (args['args'] as List<dynamic>? ?? const [])
+        final commandName = (args['command_name'] as String?)?.trim();
+        final rawExecutable = (args['executable'] as String?)?.trim();
+        final rawArgs = (args['args'] as List<dynamic>? ?? const [])
             .map((e) => e.toString())
             .toList();
 
@@ -227,6 +259,50 @@ class DklMcpServer {
           project: project,
           environment: envName,
         );
+
+        late final String executable;
+        late final List<String> cmdArgs;
+        final allowlist = resolved.config?.allowedMcpCommands ?? const {};
+
+        if (commandName != null && commandName.isNotEmpty) {
+          final allowedCmd = allowlist[commandName];
+          if (allowedCmd == null) {
+            return _textResult(
+              jsonEncode({
+                'error':
+                    'Command "$commandName" is not in devkeys.yaml allowed_mcp_commands.',
+                'allowedMcpCommands': allowlist.keys.toList(),
+              }),
+              isError: true,
+            );
+          }
+          final parts = ProjectConfig.splitCommandLine(allowedCmd);
+          if (parts.isEmpty) {
+            return _textResult(
+              jsonEncode({
+                'error': 'Allowlisted command "$commandName" is empty.',
+              }),
+              isError: true,
+            );
+          }
+          executable = parts.first;
+          cmdArgs = parts.skip(1).toList();
+        } else if (allowArbitraryCommands &&
+            rawExecutable != null &&
+            rawExecutable.isNotEmpty) {
+          executable = rawExecutable;
+          cmdArgs = rawArgs;
+        } else {
+          return _textResult(
+            jsonEncode({
+              'error': allowArbitraryCommands
+                  ? 'Provide "command_name" or "executable".'
+                  : 'Arbitrary commands are blocked by default. Pass "command_name" matching devkeys.yaml allowed_mcp_commands (or start dkl mcp with --allow-arbitrary).',
+              'allowedMcpCommands': allowlist.keys.toList(),
+            }),
+            isError: true,
+          );
+        }
 
         if ((resolved.config?.requireAuthForProd ?? false) &&
             envName == 'prod') {

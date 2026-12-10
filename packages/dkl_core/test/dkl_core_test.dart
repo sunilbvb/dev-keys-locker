@@ -162,5 +162,27 @@ void main() {
       expect(projects, hasLength(1));
       expect(projects.first.name, 'demo-app');
     });
+
+    test('parses allowed_mcp_commands and splits command lines safely', () {
+      const yaml = '''
+name: svc
+allowed_mcp_commands:
+  test: dart test --reporter expanded
+  greet: 'python3 -c "print(123)"'
+''';
+      final parsed = ProjectConfig.parseYaml(yaml);
+      expect(parsed.allowedMcpCommands, {
+        'test': 'dart test --reporter expanded',
+        'greet': 'python3 -c "print(123)"',
+      });
+      expect(
+        ProjectConfig.splitCommandLine(parsed.allowedMcpCommands['test']!),
+        ['dart', 'test', '--reporter', 'expanded'],
+      );
+      expect(
+        ProjectConfig.splitCommandLine(parsed.allowedMcpCommands['greet']!),
+        ['python3', '-c', 'print(123)'],
+      );
+    });
   });
 }

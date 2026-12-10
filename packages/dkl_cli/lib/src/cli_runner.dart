@@ -761,6 +761,7 @@ class _DoctorCommand extends Command<int> {
         : Platform.resolvedExecutable;
     cli._out.writeln();
     cli._out.writeln('MCP Server Config (for Antigravity / Cursor / Claude Code):');
+    cli._out.writeln('  # Strict allowlist mode (default — runs only allowed_mcp_commands in devkeys.yaml):');
     cli._out.writeln(
       const JsonEncoder.withIndent('  ').convert({
         'mcpServers': {
@@ -771,6 +772,8 @@ class _DoctorCommand extends Command<int> {
         },
       }),
     );
+    cli._out.writeln('  # Or metadata-only mode (disables run_with_secrets):');
+    cli._out.writeln('  #   "args": ["mcp", "--read-only"]');
 
     return issues == 0 ? 0 : 1;
   }
@@ -862,7 +865,19 @@ class _UiCommand extends Command<int> {
 }
 
 class _McpCommand extends Command<int> {
-  _McpCommand(this.cli);
+  _McpCommand(this.cli) {
+    argParser
+      ..addFlag(
+        'read-only',
+        defaultsTo: false,
+        help: 'Metadata-only mode: exposes list_project_keys & scan_for_leaks and disables run_with_secrets',
+      )
+      ..addFlag(
+        'allow-arbitrary',
+        defaultsTo: false,
+        help: 'Allow run_with_secrets to run arbitrary executables instead of only devkeys.yaml allowed_mcp_commands',
+      );
+  }
 
   final DklCliRunner cli;
 
@@ -871,14 +886,18 @@ class _McpCommand extends Command<int> {
 
   @override
   String get description =>
-      'Start stdio MCP server so AI assistants can inspect key schemas and run commands safely.';
+      'Start stdio MCP server so AI assistants can inspect key schemas and run allowlisted commands safely.';
 
   @override
   Future<int> run() async {
+    final readOnly = argResults?['read-only'] as bool? ?? false;
+    final allowArbitrary = argResults?['allow-arbitrary'] as bool? ?? false;
     final server = DklMcpServer(
       keyStore: cli._store,
       registry: cli._registry,
       biometricGate: cli._biometricGate,
+      readOnly: readOnly,
+      allowArbitraryCommands: allowArbitrary,
     );
     await server.serve();
     return 0;

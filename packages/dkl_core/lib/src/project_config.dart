@@ -12,6 +12,7 @@ class ProjectConfig {
     this.schemaFile = '.env.schema',
     this.redactOutput = true,
     this.requireAuthForProd = false,
+    this.allowedMcpCommands = const {},
   });
 
   static const String configFileName = 'devkeys.yaml';
@@ -22,6 +23,7 @@ class ProjectConfig {
   final String schemaFile;
   final bool redactOutput;
   final bool requireAuthForProd;
+  final Map<String, String> allowedMcpCommands;
 
   /// Loads `devkeys.yaml` from [directory] or walks up parent directories.
   static Future<({ProjectConfig config, String rootDir})?> discover(
@@ -63,6 +65,18 @@ class ProjectConfig {
     final redactOutput = doc['redact_output'] as bool? ?? true;
     final requireAuthForProd = doc['require_auth_for_prod'] as bool? ?? false;
 
+    final allowedRaw = doc['allowed_mcp_commands'];
+    final allowedMcpCommands = <String, String>{};
+    if (allowedRaw is YamlMap) {
+      for (final entry in allowedRaw.entries) {
+        final key = entry.key.toString().trim();
+        final val = entry.value?.toString().trim() ?? '';
+        if (key.isNotEmpty && val.isNotEmpty) {
+          allowedMcpCommands[key] = val;
+        }
+      }
+    }
+
     return ProjectConfig(
       name: name,
       environments: envs.isEmpty ? const ['dev'] : envs,
@@ -70,6 +84,7 @@ class ProjectConfig {
       schemaFile: schemaFile,
       redactOutput: redactOutput,
       requireAuthForProd: requireAuthForProd,
+      allowedMcpCommands: allowedMcpCommands,
     );
   }
 
@@ -85,7 +100,59 @@ class ProjectConfig {
     for (final env in environments) {
       buf.writeln('  - $env');
     }
+    if (allowedMcpCommands.isNotEmpty) {
+      buf.writeln('allowed_mcp_commands:');
+      for (final MapEntry(:key, :value) in allowedMcpCommands.entries) {
+        final escaped = value.replaceAll('"', r'\"');
+        buf.writeln('  $key: "$escaped"');
+      }
+    }
     return buf.toString();
+  }
+
+  /// Splits a configured command string into `[executable, ...args]` without a shell.
+  static List<String> splitCommandLine(String command) {
+    final parts = <String>[];
+    final current = StringBuffer();
+    String? quote;
+    var escaping = false;
+
+    for (var i = 0; i < command.length; i++) {
+      final ch = command[i];
+      if (escaping) {
+        current.write(ch);
+        escaping = false;
+        continue;
+      }
+      if (ch == r'\' && quote != "'") {
+        escaping = true;
+        continue;
+      }
+      if (quote != null) {
+        if (ch == quote) {
+          quote = null;
+        } else {
+          current.write(ch);
+        }
+        continue;
+      }
+      if (ch == '"' || ch == "'") {
+        quote = ch;
+        continue;
+      }
+      if (ch.trim().isEmpty) {
+        if (current.isNotEmpty) {
+          parts.add(current.toString());
+          current.clear();
+        }
+        continue;
+      }
+      current.write(ch);
+    }
+    if (current.isNotEmpty) {
+      parts.add(current.toString());
+    }
+    return parts;
   }
 
   Future<void> saveToDirectory(String directory) async {

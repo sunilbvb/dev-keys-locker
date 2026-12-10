@@ -180,7 +180,11 @@ void main() {
     await cli.run(['init', '--name', 'mcp-proj']);
     await cli.run(['set', 'SECRET_TOKEN', 'super_secret_token_999']);
 
-    final mcp = DklMcpServer(keyStore: keyStore, registry: registry);
+    final mcp = DklMcpServer(
+      keyStore: keyStore,
+      registry: registry,
+      allowArbitraryCommands: true,
+    );
 
     final initResp = await mcp.handleLine(
       jsonEncode({'jsonrpc': '2.0', 'id': 1, 'method': 'initialize'}),
@@ -291,6 +295,7 @@ PORT=4040
       keyStore: keyStore,
       registry: registry,
       biometricGate: _DenyBiometricGate(),
+      allowArbitraryCommands: true,
     );
     final resp = await mcpDenied.handleLine(
       jsonEncode({
@@ -319,4 +324,102 @@ PORT=4040
     expect(out.toString(), contains('Vault backend:'));
     expect(out.toString(), contains('"dev-keys-locker"'));
   });
+
+  test('DklMcpServer enforces devkeys.yaml allowlist by default and supports --read-only mode', () async {
+    await cli.run(['init', '--name', 'strict-mcp']);
+    await cli.run(['set', 'API_SECRET', 'strict_secret_value_777']);
+
+    final cmdLine = Platform.isWindows
+        ? 'cmd /c "echo %API_SECRET%"'
+        : '/bin/sh -c \'printf "%s" "\$API_SECRET"\'';
+    await const ProjectConfig(
+      name: 'strict-mcp',
+      allowedMcpCommands: {},
+    ).copyWithCommands({'echo_secret': cmdLine}).saveToDirectory(tempDir.path);
+
+    final strictMcp = DklMcpServer(keyStore: keyStore, registry: registry);
+
+    // Arbitrary executable is rejected by default
+    final blockedArbitrary = await strictMcp.handleLine(
+      jsonEncode({
+        'jsonrpc': '2.0',
+        'id': 10,
+        'method': 'tools/call',
+        'params': {
+          'name': 'run_with_secrets',
+          'arguments': {
+            'project': 'strict-mcp',
+            'environment': 'dev',
+            'executable': Platform.isWindows ? 'cmd' : '/bin/sh',
+            'args': ['-c', 'echo hi'],
+          },
+        },
+      }),
+    );
+    expect(blockedArbitrary?['result']?['isError'], isTrue);
+    expect(
+      jsonEncode(blockedArbitrary),
+      contains('Arbitrary commands are blocked by default'),
+    );
+
+    // Allowlisted command_name succeeds and output is still redacted
+    final allowedRun = await strictMcp.handleLine(
+      jsonEncode({
+        'jsonrpc': '2.0',
+        'id': 11,
+        'method': 'tools/call',
+        'params': {
+          'name': 'run_with_secrets',
+          'arguments': {
+            'project': 'strict-mcp',
+            'environment': 'dev',
+            'command_name': 'echo_secret',
+          },
+        },
+      }),
+    );
+    expect(allowedRun?['result']?['isError'], isFalse);
+    expect(jsonEncode(allowedRun), contains('[REDACTED:API_SECRET]'));
+    expect(jsonEncode(allowedRun), isNot(contains('strict_secret_value_777')));
+
+    // Read-only mode omits run_with_secrets and blocks calls to it
+    final roMcp = DklMcpServer(
+      keyStore: keyStore,
+      registry: registry,
+      readOnly: true,
+    );
+    final toolsResp = await roMcp.handleLine(
+      jsonEncode({'jsonrpc': '2.0', 'id': 12, 'method': 'tools/list'}),
+    );
+    final toolNames = (toolsResp?['result']?['tools'] as List)
+        .map((t) => (t as Map)['name'])
+        .toList();
+    expect(toolNames, ['list_project_keys', 'scan_for_leaks']);
+
+    final roBlocked = await roMcp.handleLine(
+      jsonEncode({
+        'jsonrpc': '2.0',
+        'id': 13,
+        'method': 'tools/call',
+        'params': {
+          'name': 'run_with_secrets',
+          'arguments': {'project': 'strict-mcp', 'command_name': 'echo_secret'},
+        },
+      }),
+    );
+    expect(roBlocked?['result']?['isError'], isTrue);
+    expect(jsonEncode(roBlocked), contains('--read-only'));
+  });
+}
+
+extension on ProjectConfig {
+  ProjectConfig copyWithCommands(Map<String, String> commands) => ProjectConfig(
+        name: name,
+        environments: environments,
+        defaultEnvironment: defaultEnvironment,
+        schemaFile: schemaFile,
+        redactOutput: redactOutput,
+        requireAuthForProd: requireAuthForProd,
+        allowedMcpCommands: commands,
+      );
 }

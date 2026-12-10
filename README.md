@@ -74,7 +74,12 @@ dkl scan
 Configure your AI assistant to run `dkl mcp` over stdio to grant access to:
 - `list_project_keys` (schema + Keychain status, never values)
 - `scan_for_leaks`
-- `run_with_secrets` (in-memory injection + redacted output)
+- `run_with_secrets` (in-memory injection + redacted output; restricted by default to `allowed_mcp_commands` in `devkeys.yaml`)
+
+Modes:
+- `dkl mcp` — strict allowlist mode (only executes named commands configured under `allowed_mcp_commands` in `devkeys.yaml`)
+- `dkl mcp --read-only` — metadata-only mode (`list_project_keys` + `scan_for_leaks` only; `run_with_secrets` disabled)
+- `dkl mcp --allow-arbitrary` — opt-in arbitrary command execution (still redacted and `prod`-gated)
 
 ---
 
