@@ -108,6 +108,7 @@ Modes:
 
 ---
 
-## Roadmap
+## Documentation & Roadmap
 
-See [docs/ROADMAP.md](docs/ROADMAP.md) for upcoming milestones (canonical flavors & parity matrix, native Flutter Desktop / zero-browser-exposure mode, Windows `.exe` Inno Setup installer, `--dart-define` bridge, and encrypted backups).
+- **[FAQ.md](FAQ.md):** Detailed developer Q&A covering `.env` / `.env.schema`, Flutter `--dart-define` integration, inspecting Keychain values, `--temp-env`, and `dkl mcp` security.
+- **[docs/ROADMAP.md](docs/ROADMAP.md):** Planned milestones (canonical flavors & parity matrix, native Flutter Desktop / zero-browser-exposure mode, Windows `.exe` Inno Setup installer, `--dart-define` bridge, and encrypted backups).
