@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  analyze-and-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Resolve workspace dependencies
+        run: flutter pub get
+
+      - name: Analyze workspace
+        run: flutter analyze --no-fatal-infos
+
+      - name: Run Dart package tests
+        run: dart test packages/dkl_core packages/dkl_keystore packages/dkl_server packages/dkl_cli
+
+      - name: Run Flutter Web widget tests
+        working-directory: apps/dkl_web
+        run: flutter test
+
+      - name: Build Flutter Web release bundle
+        working-directory: apps/dkl_web
+        run: flutter build web --release
+
+      - name: Compile native CLI binary (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p dist
+          dart compile exe packages/dkl_cli/bin/dkl.dart -o dist/dkl
+          ./dist/dkl --help
+          ./dist/dkl scan
+
+      - name: Compile native CLI binary (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          dart compile exe packages/dkl_cli/bin/dkl.dart -o dist/dkl.exe
+          .\dist\dkl.exe --help
+          .\dist\dkl.exe scan

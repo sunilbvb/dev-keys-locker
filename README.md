@@ -1,0 +1,77 @@
+# Dev Keys Locker (`dkl`)
+
+**AI-safe local secrets manager for developers** — built in **Dart** and **Flutter Web**, backed natively by **macOS Keychain** and **Windows Credential Manager**.
+
+## Why Dev Keys Locker?
+
+AI coding assistants (Antigravity, Cursor, Claude Code, Copilot, Windsurf) read project files by default. If your API tokens and DB credentials sit in a plaintext `.env` file, they enter the LLM context window and logs.
+
+**Dev Keys Locker solves this in three layers:**
+1. **Native OS Keychains Only:** Real values live in **macOS Keychain** or **Windows Credential Manager** (`dev-keys-locker/<project>/<env>/<KEY>`), never in plaintext `.env` files on disk.
+2. **AI-Safe `.env.schema`:** Your repository keeps `.env.schema` (key names, types, descriptions, and `locker://project/env/KEY` URIs) so AI agents understand your app's configuration without ever seeing real secret values.
+3. **In-Memory Runtime Injection + Log Redaction:** `dkl run -- <cmd>` injects secrets directly into child process memory and scrubs `stdout`/`stderr` (`[REDACTED:KEY]`) so secrets never leak into terminal logs or agent tool outputs.
+
+---
+
+## Architecture
+
+- **`packages/dkl_core`**: Models (`SecretRef`, `SecretMetadata`, `SchemaEntry`, `ProjectConfig`), `.env` & `.env.schema` parser/formatter, `SecretRedactor` (stream-safe byte redaction), and `SecretScanner`.
+- **`packages/dkl_keystore`**: Cross-platform OS vault abstraction:
+  - `MacOsKeychainStore`: `/usr/bin/security -i` (stdin hex mode — zero secrets in process argv) + `dump-keychain` enumeration.
+  - `WindowsCredManStore`: Pure `dart:ffi` via `package:win32` (`CredWrite`, `CredRead`, `CredEnumerate`, `CredDelete`).
+- **`packages/dkl_server`**: Loopback `shelf` HTTP server (`127.0.0.1` only) with per-session 256-bit Bearer token auth, `Origin`/`Host` validation, `no-store` headers, and static hosting for the Flutter Web UI.
+- **`packages/dkl_cli`**: `dkl` CLI (`init`, `set`, `get`, `delete`, `list`, `import`, `run`, `scan`, `ui`, `mcp`).
+- **`apps/dkl_web`**: Flutter Web dashboard for managing real-time projects, environments (`dev`/`staging`/`prod`), keys, `.env` imports, `.env.schema` previews, and leak scans.
+
+---
+
+## Quick Start
+
+### 1. Global Install (Recommended — works from any project folder)
+**macOS:**
+```bash
+chmod +x scripts/install.sh
+./scripts/install.sh
+```
+**Windows (PowerShell):**
+```powershell
+.\scripts\install.ps1
+```
+This builds the Flutter Web bundle into `~/.dev-keys-locker/web` and installs `dkl` (`dkl.exe`) so you can run `dkl ui` from any project directory.
+
+### 2. Manual Build (from source)
+```bash
+flutter pub get
+cd apps/dkl_web && flutter build web --release && cd ../..
+dart compile exe packages/dkl_cli/bin/dkl.dart -o bin/dkl
+```
+
+### 3. Use in any real-time developer project
+```bash
+# Inside your project folder (creates devkeys.yaml, .env.schema, .aiignore, .cursor/rules/secrets.mdc, AGENTS.md):
+dkl init --name my-saas-api
+
+# Migrate existing plaintext .env into OS Keychain & shred .env:
+dkl import .env --shred
+
+# Launch the Flutter Web control panel (supports drag-and-drop .env import):
+dkl ui
+
+# Run your app with secrets injected in memory & stdout/stderr scrubbed:
+dkl run --env dev -- npm run dev
+
+# Or generate an ephemeral env file that shreds automatically on exit (for Docker Compose, etc.):
+dkl run --env dev --temp-env --temp-env-path .env.runtime -- docker compose --env-file .env.runtime up
+
+# Gate prod runs with Touch ID / Windows Hello:
+dkl run --env prod --require-auth -- ./deploy.sh
+
+# Check repo for accidental secret leaks:
+dkl scan
+```
+
+### 4. Optional AI-Safe MCP Server
+Configure your AI assistant to run `dkl mcp` over stdio to grant access to:
+- `list_project_keys` (schema + Keychain status, never values)
+- `scan_for_leaks`
+- `run_with_secrets` (in-memory injection + redacted output)

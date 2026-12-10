@@ -1,0 +1,23 @@
+# Dart workspace dependencies & apps
+.dart_tool/
+.packages
+build/
+**/build/
+**/.dart_tool/
+
+# Plaintext secrets - NEVER commit
+.env
+.env.*
+!.env.example
+!.env.schema
+*.local.env
+
+# Compiled binaries
+bin/dkl
+dist/
+*.exe
+
+# IDE / OS
+.DS_Store
+.idea/
+*.iml

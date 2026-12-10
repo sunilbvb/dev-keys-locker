@@ -1,0 +1,12 @@
+name: dev_keys_locker_workspace
+publish_to: none
+
+environment:
+  sdk: ^3.10.0
+
+workspace:
+  - packages/dkl_core
+  - packages/dkl_keystore
+  - packages/dkl_server
+  - packages/dkl_cli
+  - apps/dkl_web

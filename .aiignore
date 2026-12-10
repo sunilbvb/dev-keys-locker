@@ -1,0 +1,5 @@
+# Prevent AI coding assistants from reading plaintext secret files
+.env
+.env.*
+!.env.example
+!.env.schema
